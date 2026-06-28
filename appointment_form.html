@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h2">Журнал действий</h1>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead class="table-light">
+                    <tr>
+                        <th>Дата и время</th>
+                        <th>Пользователь</th>
+                        <th>Роль</th>
+                        <th>Действие</th>
+                        <th>Объект</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in logs %}
+                    <tr>
+                        <td>{{ log.timestamp.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+                        <td>{{ log.user_email }}</td>
+                        <td><span class="badge bg-secondary">{{ log.user_role or '-' }}</span></td>
+                        <td>{{ log.action }}</td>
+                        <td>{{ log.entity_type or '-' }} #{{ log.entity_id or '-' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

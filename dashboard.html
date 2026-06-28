@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h2">Клиенты</h1>
+    <a href="{{ url_for('client_create') }}" class="btn btn-danger">
+        <i class="fas fa-plus"></i> Добавить клиента
+    </a>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead class="table-light">
+                    <tr>
+                        <th>ID</th>
+                        <th>ФИО</th>
+                        <th>Телефон</th>
+                        <th>Email</th>
+                        <th>Визитов</th>
+                        <th>Баллы</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for client in clients %}
+                    <tr>
+                        <td>{{ client.id }}</td>
+                        <td>{{ client.full_name }}</td>
+                        <td>{{ client.phone or '-' }}</td>
+                        <td>{{ client.email or '-' }}</td>
+                        <td>{{ client.total_visits }}</td>
+                        <td>{{ client.loyalty_points }}</td>
+                        <td>
+                            <a href="{{ url_for('client_edit', id=client.id) }}" class="btn btn-sm btn-warning">
+                                <i class="fas fa-edit"></i>
+                            </a>
+                            <a href="{{ url_for('client_delete', id=client.id) }}" class="btn btn-sm btn-danger" onclick="return confirm('Удалить клиента?')">
+                                <i class="fas fa-trash"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

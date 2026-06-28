@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white">
+                <h4 class="mb-0">{{ 'Редактировать' if master else 'Добавить мастера' }}</h4>
+            </div>
+            <div class="card-body">
+                <form method="POST">
+                    <div class="mb-3">
+                        <label for="full_name" class="form-label">ФИО *</label>
+                        <input type="text" class="form-control" id="full_name" name="full_name" value="{{ master.full_name if master else '' }}" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="phone" class="form-label">Телефон</label>
+                        <input type="tel" class="form-control" id="phone" name="phone" value="{{ master.phone if master else '' }}">
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="specialization" class="form-label">Специализация</label>
+                        <input type="text" class="form-control" id="specialization" name="specialization" value="{{ master.specialization if master else '' }}">
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="experience_years" class="form-label">Опыт работы (лет)</label>
+                        <input type="number" class="form-control" id="experience_years" name="experience_years" value="{{ master.experience_years if master else 0 }}">
+                    </div>
+                    
+                    <div class="d-flex justify-content-between">
+                        <a href="{{ url_for('masters') }}" class="btn btn-secondary">Отмена</a>
+                        <button type="submit" class="btn btn-danger">Сохранить</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

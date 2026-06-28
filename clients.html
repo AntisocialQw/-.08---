@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white">
+                <h4 class="mb-0">Новая запись</h4>
+            </div>
+            <div class="card-body">
+                <form method="POST">
+                    <div class="mb-3">
+                        <label for="client_id" class="form-label">Клиент *</label>
+                        <select class="form-control" id="client_id" name="client_id" required>
+                            <option value="">Выберите клиента</option>
+                            {% for client in clients %}
+                            <option value="{{ client.id }}">{{ client.full_name }} ({{ client.phone }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="master_id" class="form-label">Мастер *</label>
+                        <select class="form-control" id="master_id" name="master_id" required>
+                            <option value="">Выберите мастера</option>
+                            {% for master in masters %}
+                            <option value="{{ master.id }}">{{ master.full_name }} ({{ master.specialization }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="service_id" class="form-label">Услуга *</label>
+                        <select class="form-control" id="service_id" name="service_id" required>
+                            <option value="">Выберите услугу</option>
+                            {% for service in services %}
+                            <option value="{{ service.id }}">{{ service.name }} - {{ "%.2f"|format(service.price) }} ₽</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="appointment_date" class="form-label">Дата *</label>
+                            <input type="date" class="form-control" id="appointment_date" name="appointment_date" required>
+                        </div>
+                        
+                        <div class="col-md-6 mb-3">
+                            <label for="appointment_time" class="form-label">Время *</label>
+                            <input type="time" class="form-control" id="appointment_time" name="appointment_time" required>
+                        </div>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label for="comment" class="form-label">Комментарий</label>
+                        <textarea class="form-control" id="comment" name="comment" rows="2"></textarea>
+                    </div>
+                    
+                    <div class="d-flex justify-content-between">
+                        <a href="{{ url_for('appointments') }}" class="btn btn-secondary">Отмена</a>
+                        <button type="submit" class="btn btn-danger">Создать запись</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

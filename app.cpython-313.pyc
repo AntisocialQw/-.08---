@@ -1,0 +1,715 @@
+from flask import Flask, render_template, request, redirect, url_for, flash, session
+from flask_sqlalchemy import SQLAlchemy
+from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
+from werkzeug.security import generate_password_hash, check_password_hash
+from datetime import datetime, date
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+app = Flask(__name__)
+app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'default-secret-key')
+app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'sqlite:///salon.db')
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+db = SQLAlchemy(app)
+login_manager = LoginManager()
+login_manager.init_app(app)
+login_manager.login_view = 'login'
+login_manager.login_message = 'Пожалуйста, войдите в систему'
+
+# ========== МОДЕЛИ БАЗЫ ДАННЫХ ==========
+
+class Role(db.Model):
+    __tablename__ = 'roles'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(50), unique=True, nullable=False)
+    code = db.Column(db.String(20), unique=True, nullable=False)
+    
+    users = db.relationship('User', back_populates='role_rel')
+
+class User(UserMixin, db.Model):
+    __tablename__ = 'users'
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(100), unique=True, nullable=False)
+    password_hash = db.Column(db.String(200), nullable=False)
+    full_name = db.Column(db.String(150), nullable=False)
+    phone = db.Column(db.String(20))
+    role_id = db.Column(db.Integer, db.ForeignKey('roles.id'), nullable=False)
+    is_active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    role_rel = db.relationship('Role', back_populates='users')
+    
+    def set_password(self, password):
+        self.password_hash = generate_password_hash(password)
+    
+    def check_password(self, password):
+        return check_password_hash(self.password_hash, password)
+    
+    @property
+    def role(self):
+        return self.role_rel.code if self.role_rel else 'viewer'
+
+class Service(db.Model):
+    __tablename__ = 'services'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text)
+    price = db.Column(db.Float, nullable=False)
+    duration = db.Column(db.Integer, default=60)
+    category = db.Column(db.String(50))
+    is_active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    appointments = db.relationship('Appointment', back_populates='service')
+
+class Master(db.Model):
+    __tablename__ = 'masters'
+    id = db.Column(db.Integer, primary_key=True)
+    full_name = db.Column(db.String(150), nullable=False)
+    phone = db.Column(db.String(20))
+    specialization = db.Column(db.String(100))
+    experience_years = db.Column(db.Integer, default=0)
+    photo_url = db.Column(db.String(200))
+    is_active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    appointments = db.relationship('Appointment', back_populates='master')
+
+class Client(db.Model):
+    __tablename__ = 'clients'
+    id = db.Column(db.Integer, primary_key=True)
+    full_name = db.Column(db.String(150), nullable=False)
+    phone = db.Column(db.String(20), nullable=False)
+    email = db.Column(db.String(100))
+    birth_date = db.Column(db.Date)
+    loyalty_points = db.Column(db.Integer, default=0)
+    total_visits = db.Column(db.Integer, default=0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    appointments = db.relationship('Appointment', back_populates='client')
+
+class Appointment(db.Model):
+    __tablename__ = 'appointments'
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey('clients.id'), nullable=False)
+    master_id = db.Column(db.Integer, db.ForeignKey('masters.id'), nullable=False)
+    service_id = db.Column(db.Integer, db.ForeignKey('services.id'), nullable=False)
+    appointment_date = db.Column(db.Date, nullable=False)
+    appointment_time = db.Column(db.String(10), nullable=False)
+    status = db.Column(db.String(20), default='scheduled')
+    comment = db.Column(db.Text)
+    total_price = db.Column(db.Float)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    client = db.relationship('Client', back_populates='appointments')
+    master = db.relationship('Master', back_populates='appointments')
+    service = db.relationship('Service', back_populates='appointments')
+
+class ActivityLog(db.Model):
+    __tablename__ = 'activity_log'
+    id = db.Column(db.Integer, primary_key=True)
+    user_email = db.Column(db.String(100), nullable=False)
+    user_role = db.Column(db.String(50))
+    action = db.Column(db.String(200), nullable=False)
+    entity_type = db.Column(db.String(50))
+    entity_id = db.Column(db.Integer)
+    ip_address = db.Column(db.String(50))
+    timestamp = db.Column(db.DateTime, default=datetime.utcnow)
+
+@login_manager.user_loader
+def load_user(user_id):
+    return User.query.get(int(user_id))
+
+# ========== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ==========
+
+def log_activity(user, action, entity_type=None, entity_id=None):
+    """Запись действия в журнал"""
+    if user and user.is_authenticated:
+        log = ActivityLog(
+            user_email=user.email,
+            user_role=user.role,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id
+        )
+        db.session.add(log)
+        db.session.commit()
+
+def check_role(allowed_roles):
+    """Проверка роли пользователя"""
+    if current_user.role not in allowed_roles:
+        flash('У вас недостаточно прав для доступа к этому разделу', 'danger')
+        return False
+    return True
+
+# ========== МАРШРУТЫ АВТОРИЗАЦИИ ==========
+
+@app.route('/')
+def index():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+    return redirect(url_for('login'))
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        email = request.form.get('email')
+        password = request.form.get('password')
+        
+        user = User.query.filter_by(email=email).first()
+        
+        if user and user.check_password(password):
+            if not user.is_active:
+                flash('Ваш аккаунт деактивирован', 'danger')
+                return render_template('login.html')
+            
+            login_user(user)
+            session['user_role'] = user.role
+            log_activity(user, f'Вход в систему')
+            flash(f'Добро пожаловать, {user.full_name}!', 'success')
+            
+            next_page = request.args.get('next')
+            if next_page:
+                return redirect(next_page)
+            return redirect(url_for('dashboard'))
+        else:
+            flash('Неверный email или пароль', 'danger')
+    
+    return render_template('login.html')
+
+@app.route('/logout')
+@login_required
+def logout():
+    log_activity(current_user, f'Выход из системы')
+    logout_user()
+    session.clear()
+    flash('Вы вышли из системы', 'info')
+    return redirect(url_for('login'))
+
+# ========== DASHBOARD ==========
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    # Статистика
+    total_services = Service.query.count()
+    total_masters = Master.query.filter_by(is_active=True).count()
+    total_clients = Client.query.count()
+    total_appointments = Appointment.query.filter_by(status='scheduled').count()
+    
+    # Записи на сегодня
+    today = date.today()
+    today_appointments = Appointment.query.filter_by(appointment_date=today).all()
+    
+    # Последние действия
+    recent_activities = ActivityLog.query.order_by(ActivityLog.timestamp.desc()).limit(10).all()
+    
+    # Доход за сегодня
+    today_completed = Appointment.query.filter_by(appointment_date=today, status='completed').all()
+    today_revenue = sum(a.total_price or a.service.price for a in today_completed)
+    
+    context = {
+        'total_services': total_services,
+        'total_masters': total_masters,
+        'total_clients': total_clients,
+        'total_appointments': total_appointments,
+        'today_appointments': today_appointments,
+        'recent_activities': recent_activities,
+        'today_revenue': today_revenue
+    }
+    return render_template('dashboard.html', **context)
+
+# ========== CRUD: УСЛУГИ ==========
+
+@app.route('/services')
+@login_required
+def services():
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    services_list = Service.query.all()
+    return render_template('services.html', services=services_list)
+
+@app.route('/services/create', methods=['GET', 'POST'])
+@login_required
+def service_create():
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        name = request.form.get('name')
+        description = request.form.get('description')
+        price = float(request.form.get('price', 0))
+        duration = int(request.form.get('duration', 60))
+        category = request.form.get('category')
+        
+        # Валидация
+        error = None
+        if not name or len(name) < 2:
+            error = 'Название услуги должно содержать минимум 2 символа'
+        elif price <= 0:
+            error = 'Цена должна быть больше 0'
+        elif duration < 15:
+            error = 'Длительность должна быть минимум 15 минут'
+        
+        if error:
+            flash(error, 'danger')
+            return render_template('service_form.html')
+        
+        service = Service(
+            name=name,
+            description=description,
+            price=price,
+            duration=duration,
+            category=category
+        )
+        db.session.add(service)
+        db.session.commit()
+        
+        log_activity(current_user, f'Создана услуга: {name}', 'service', service.id)
+        flash('Услуга успешно добавлена', 'success')
+        return redirect(url_for('services'))
+    
+    return render_template('service_form.html')
+
+@app.route('/services/edit/<int:id>', methods=['GET', 'POST'])
+@login_required
+def service_edit(id):
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    service = Service.query.get_or_404(id)
+    
+    if request.method == 'POST':
+        service.name = request.form.get('name')
+        service.description = request.form.get('description')
+        service.price = float(request.form.get('price', 0))
+        service.duration = int(request.form.get('duration', 60))
+        service.category = request.form.get('category')
+        
+        db.session.commit()
+        
+        log_activity(current_user, f'Редактирована услуга: {service.name}', 'service', service.id)
+        flash('Услуга обновлена', 'success')
+        return redirect(url_for('services'))
+    
+    return render_template('service_form.html', service=service)
+
+@app.route('/services/delete/<int:id>')
+@login_required
+def service_delete(id):
+    if not check_role(['admin']):
+        flash('Только администратор может удалять услуги', 'danger')
+        return redirect(url_for('services'))
+    
+    service = Service.query.get_or_404(id)
+    log_activity(current_user, f'Удалена услуга: {service.name}', 'service', service.id)
+    
+    db.session.delete(service)
+    db.session.commit()
+    
+    flash('Услуга удалена', 'success')
+    return redirect(url_for('services'))
+
+# ========== CRUD: МАСТЕРА ==========
+
+@app.route('/masters')
+@login_required
+def masters():
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    masters_list = Master.query.all()
+    return render_template('masters.html', masters=masters_list)
+
+@app.route('/masters/create', methods=['GET', 'POST'])
+@login_required
+def master_create():
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        full_name = request.form.get('full_name')
+        phone = request.form.get('phone')
+        specialization = request.form.get('specialization')
+        experience_years = int(request.form.get('experience_years', 0))
+        
+        if not full_name or len(full_name) < 2:
+            flash('Имя мастера должно содержать минимум 2 символа', 'danger')
+            return render_template('master_form.html')
+        
+        master = Master(
+            full_name=full_name,
+            phone=phone,
+            specialization=specialization,
+            experience_years=experience_years
+        )
+        db.session.add(master)
+        db.session.commit()
+        
+        log_activity(current_user, f'Добавлен мастер: {full_name}', 'master', master.id)
+        flash('Мастер успешно добавлен', 'success')
+        return redirect(url_for('masters'))
+    
+    return render_template('master_form.html')
+
+@app.route('/masters/edit/<int:id>', methods=['GET', 'POST'])
+@login_required
+def master_edit(id):
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    master = Master.query.get_or_404(id)
+    
+    if request.method == 'POST':
+        master.full_name = request.form.get('full_name')
+        master.phone = request.form.get('phone')
+        master.specialization = request.form.get('specialization')
+        master.experience_years = int(request.form.get('experience_years', 0))
+        
+        db.session.commit()
+        
+        log_activity(current_user, f'Редактирован мастер: {master.full_name}', 'master', master.id)
+        flash('Данные мастера обновлены', 'success')
+        return redirect(url_for('masters'))
+    
+    return render_template('master_form.html', master=master)
+
+@app.route('/masters/delete/<int:id>')
+@login_required
+def master_delete(id):
+    if not check_role(['admin']):
+        flash('Только администратор может удалять мастеров', 'danger')
+        return redirect(url_for('masters'))
+    
+    master = Master.query.get_or_404(id)
+    log_activity(current_user, f'Удален мастер: {master.full_name}', 'master', master.id)
+    
+    db.session.delete(master)
+    db.session.commit()
+    
+    flash('Мастер удален', 'success')
+    return redirect(url_for('masters'))
+
+# ========== CRUD: КЛИЕНТЫ ==========
+
+@app.route('/clients')
+@login_required
+def clients():
+    clients_list = Client.query.all()
+    return render_template('clients.html', clients=clients_list)
+
+@app.route('/clients/create', methods=['GET', 'POST'])
+@login_required
+def client_create():
+    if request.method == 'POST':
+        full_name = request.form.get('full_name')
+        phone = request.form.get('phone')
+        email = request.form.get('email')
+        birth_date_str = request.form.get('birth_date')
+        
+        if not full_name or len(full_name) < 2:
+            flash('Введите имя клиента', 'danger')
+            return render_template('client_form.html')
+        
+        birth_date = datetime.strptime(birth_date_str, '%Y-%m-%d').date() if birth_date_str else None
+        
+        client = Client(
+            full_name=full_name,
+            phone=phone,
+            email=email,
+            birth_date=birth_date
+        )
+        db.session.add(client)
+        db.session.commit()
+        
+        log_activity(current_user, f'Добавлен клиент: {full_name}', 'client', client.id)
+        flash('Клиент добавлен', 'success')
+        return redirect(url_for('clients'))
+    
+    return render_template('client_form.html')
+
+@app.route('/clients/edit/<int:id>', methods=['GET', 'POST'])
+@login_required
+def client_edit(id):
+    client = Client.query.get_or_404(id)
+    
+    if request.method == 'POST':
+        client.full_name = request.form.get('full_name')
+        client.phone = request.form.get('phone')
+        client.email = request.form.get('email')
+        birth_date_str = request.form.get('birth_date')
+        client.birth_date = datetime.strptime(birth_date_str, '%Y-%m-%d').date() if birth_date_str else None
+        
+        db.session.commit()
+        
+        log_activity(current_user, f'Редактирован клиент: {client.full_name}', 'client', client.id)
+        flash('Данные клиента обновлены', 'success')
+        return redirect(url_for('clients'))
+    
+    return render_template('client_form.html', client=client)
+
+@app.route('/clients/delete/<int:id>')
+@login_required
+def client_delete(id):
+    if not check_role(['admin']):
+        flash('Только администратор может удалять клиентов', 'danger')
+        return redirect(url_for('clients'))
+    
+    client = Client.query.get_or_404(id)
+    log_activity(current_user, f'Удален клиент: {client.full_name}', 'client', client.id)
+    
+    db.session.delete(client)
+    db.session.commit()
+    
+    flash('Клиент удален', 'success')
+    return redirect(url_for('clients'))
+
+# ========== CRUD: ЗАПИСИ ==========
+
+@app.route('/appointments')
+@login_required
+def appointments():
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    appointments_list = Appointment.query.order_by(Appointment.appointment_date.desc()).all()
+    return render_template('appointments.html', appointments=appointments_list)
+
+@app.route('/appointments/create', methods=['GET', 'POST'])
+@login_required
+def appointment_create():
+    if not check_role(['admin', 'manager']):
+        return redirect(url_for('dashboard'))
+    
+    if request.method == 'POST':
+        client_id = int(request.form.get('client_id'))
+        master_id = int(request.form.get('master_id'))
+        service_id = int(request.form.get('service_id'))
+        appointment_date = datetime.strptime(request.form.get('appointment_date'), '%Y-%m-%d').date()
+        appointment_time = request.form.get('appointment_time')
+        comment = request.form.get('comment')
+        
+        service = Service.query.get(service_id)
+        
+        appointment = Appointment(
+            client_id=client_id,
+            master_id=master_id,
+            service_id=service_id,
+            appointment_date=appointment_date,
+            appointment_time=appointment_time,
+            comment=comment,
+            total_price=service.price
+        )
+        db.session.add(appointment)
+        db.session.commit()
+        
+        # Обновляем количество визитов клиента
+        client = Client.query.get(client_id)
+        client.total_visits += 1
+        
+        db.session.commit()
+        
+        log_activity(current_user, f'Создана запись для клиента {client.full_name}', 'appointment', appointment.id)
+        flash('Запись создана', 'success')
+        return redirect(url_for('appointments'))
+    
+    clients = Client.query.all()
+    masters = Master.query.filter_by(is_active=True).all()
+    services = Service.query.filter_by(is_active=True).all()
+    
+    return render_template('appointment_form.html', clients=clients, masters=masters, services=services)
+
+@app.route('/appointments/status/<int:id>/<status>')
+@login_required
+def appointment_status(id, status):
+    if not check_role(['admin', 'manager']):
+        flash('Недостаточно прав', 'danger')
+        return redirect(url_for('appointments'))
+    
+    appointment = Appointment.query.get_or_404(id)
+    old_status = appointment.status
+    appointment.status = status
+    
+    if status == 'completed':
+        client = Client.query.get(appointment.client_id)
+        client.loyalty_points += 10
+        client.total_visits += 1
+    
+    db.session.commit()
+    
+    log_activity(current_user, f'Изменен статус записи с {old_status} на {status}', 'appointment', appointment.id)
+    flash(f'Статус записи изменен на "{status}"', 'success')
+    return redirect(url_for('appointments'))
+
+# ========== ПОЛЬЗОВАТЕЛИ (ТОЛЬКО ADMIN) ==========
+
+@app.route('/users')
+@login_required
+def users():
+    if not check_role(['admin']):
+        flash('Доступ запрещен', 'danger')
+        return redirect(url_for('dashboard'))
+    
+    users_list = User.query.all()
+    roles = Role.query.all()
+    return render_template('users.html', users=users_list, roles=roles)
+
+@app.route('/users/create', methods=['POST'])
+@login_required
+def user_create():
+    if not check_role(['admin']):
+        return redirect(url_for('dashboard'))
+    
+    email = request.form.get('email')
+    full_name = request.form.get('full_name')
+    password = request.form.get('password')
+    role_id = int(request.form.get('role_id'))
+    
+    if User.query.filter_by(email=email).first():
+        flash('Пользователь с таким email уже существует', 'danger')
+        return redirect(url_for('users'))
+    
+    user = User(
+        email=email,
+        full_name=full_name,
+        role_id=role_id,
+        is_active=True
+    )
+    user.set_password(password)
+    
+    db.session.add(user)
+    db.session.commit()
+    
+    log_activity(current_user, f'Создан пользователь: {email}', 'user', user.id)
+    flash('Пользователь создан', 'success')
+    return redirect(url_for('users'))
+
+@app.route('/users/toggle/<int:id>')
+@login_required
+def user_toggle(id):
+    if not check_role(['admin']):
+        return redirect(url_for('dashboard'))
+    
+    user = User.query.get_or_404(id)
+    if user.id == current_user.id:
+        flash('Нельзя деактивировать самого себя', 'danger')
+        return redirect(url_for('users'))
+    
+    user.is_active = not user.is_active
+    db.session.commit()
+    
+    status = 'активирован' if user.is_active else 'деактивирован'
+    log_activity(current_user, f'{status} пользователь: {user.email}', 'user', user.id)
+    flash(f'Пользователь {status}', 'success')
+    return redirect(url_for('users'))
+
+# ========== ЖУРНАЛ ДЕЙСТВИЙ ==========
+
+@app.route('/activity-log')
+@login_required
+def activity_log():
+    if not check_role(['admin', 'manager']):
+        flash('Доступ запрещен', 'danger')
+        return redirect(url_for('dashboard'))
+    
+    logs = ActivityLog.query.order_by(ActivityLog.timestamp.desc()).all()
+    return render_template('activity_log.html', logs=logs)
+
+# ========== ЗАПУСК ПРИЛОЖЕНИЯ ==========
+
+def init_db():
+    """Инициализация базы данных с тестовыми данными"""
+    with app.app_context():
+        db.create_all()
+        
+        # Создание ролей
+        roles = [
+            Role(name='Администратор', code='admin'),
+            Role(name='Менеджер', code='manager'),
+            Role(name='Просмотр', code='viewer')
+        ]
+        
+        for role in roles:
+            if not Role.query.filter_by(code=role.code).first():
+                db.session.add(role)
+        db.session.commit()
+        
+        # Создание тестового администратора
+        if not User.query.filter_by(email='admin@salon.ru').first():
+            admin = User(
+                email='admin@salon.ru',
+                full_name='Администратор Системы',
+                role_id=Role.query.filter_by(code='admin').first().id,
+                is_active=True
+            )
+            admin.set_password('admin123')
+            db.session.add(admin)
+            
+            manager = User(
+                email='manager@salon.ru',
+                full_name='Менеджер Салон',
+                role_id=Role.query.filter_by(code='manager').first().id,
+                is_active=True
+            )
+            manager.set_password('manager123')
+            db.session.add(manager)
+            
+            viewer = User(
+                email='viewer@salon.ru',
+                full_name='Наблюдатель',
+                role_id=Role.query.filter_by(code='viewer').first().id,
+                is_active=True
+            )
+            viewer.set_password('viewer123')
+            db.session.add(viewer)
+            
+            db.session.commit()
+        
+        # Тестовые услуги
+        if Service.query.count() == 0:
+            test_services = [
+                Service(name='Стрижка женская', price=1500, duration=60, category='Парикмахерские услуги'),
+                Service(name='Стрижка мужская', price=800, duration=30, category='Парикмахерские услуги'),
+                Service(name='Окрашивание волос', price=3500, duration=120, category='Окрашивание'),
+                Service(name='Маникюр', price=1200, duration=60, category='Ногтевой сервис'),
+                Service(name='Педикюр', price=1800, duration=75, category='Ногтевой сервис'),
+                Service(name='Чистка лица', price=2500, duration=60, category='Косметология')
+            ]
+            db.session.add_all(test_services)
+            db.session.commit()
+        
+        # Тестовые мастера
+        if Master.query.count() == 0:
+            test_masters = [
+                Master(full_name='Анна Иванова', phone='+7-999-123-45-67', specialization='Парикмахер-стилист', experience_years=5),
+                Master(full_name='Елена Петрова', phone='+7-999-234-56-78', specialization='Мастер маникюра', experience_years=3),
+                Master(full_name='Мария Сидорова', phone='+7-999-345-67-89', specialization='Косметолог', experience_years=7),
+                Master(full_name='Ольга Смирнова', phone='+7-999-456-78-90', specialization='Парикмахер-колорист', experience_years=4)
+            ]
+            db.session.add_all(test_masters)
+            db.session.commit()
+        
+        # Тестовые клиенты
+        if Client.query.count() == 0:
+            test_clients = [
+                Client(full_name='Ирина Козлова', phone='+7-900-111-22-33', email='irina@mail.ru', loyalty_points=50, total_visits=3),
+                Client(full_name='Дмитрий Морозов', phone='+7-900-222-33-44', email='dmitry@mail.ru', loyalty_points=20, total_visits=1),
+                Client(full_name='Светлана Новикова', phone='+7-900-333-44-55', email='sveta@mail.ru', loyalty_points=100, total_visits=5),
+                Client(full_name='Алексей Воробьев', phone='+7-900-444-55-66', email='alex@mail.ru', loyalty_points=0, total_visits=0)
+            ]
+            db.session.add_all(test_clients)
+            db.session.commit()
+        
+        print("База данных успешно инициализирована!")
+
+if __name__ == '__main__':
+    init_db()
+    app.run(debug=True, host='0.0.0.0', port=5000)

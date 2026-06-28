@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block content_login %}
+<div class="container">
+    <div class="row justify-content-center mt-5">
+        <div class="col-md-6 col-lg-4">
+            <div class="card shadow-lg border-0 rounded-4 mt-5">
+                <div class="card-header bg-danger text-white text-center rounded-top-4">
+                    <h3><i class="fas fa-spa me-2"></i>Салон красоты</h3>
+                    <h5>Вход в админ-панель</h5>
+                </div>
+                <div class="card-body p-4">
+                    {% with messages = get_flashed_messages(with_categories=true) %}
+                        {% if messages %}
+                            {% for category, message in messages %}
+                                <div class="alert alert-{{ category }}">{{ message }}</div>
+                            {% endfor %}
+                        {% endif %}
+                    {% endwith %}
+                    
+                    <form method="POST">
+                        <div class="mb-3">
+                            <label for="email" class="form-label">Email</label>
+                            <input type="email" class="form-control" id="email" name="email" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="password" class="form-label">Пароль</label>
+                            <input type="password" class="form-control" id="password" name="password" required>
+                        </div>
+                        <button type="submit" class="btn btn-danger w-100 btn-custom">
+                            <i class="fas fa-sign-in-alt"></i> Войти
+                        </button>
+                    </form>
+                    
+                    <hr>
+                    <div class="text-center small text-muted">
+                        <p>Тестовые учетные записи:</p>
+                        <p>admin@salon.ru / admin123 - Полный доступ</p>
+                        <p>manager@salon.ru / manager123 - Управление</p>
+                        <p>viewer@salon.ru / viewer123 - Только просмотр</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
